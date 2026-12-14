@@ -6,6 +6,8 @@ A graphical interface for the Lower Thirds Generator script.
 Now uses the refactored architecture directly instead of subprocess calls.
 """
 
+from __future__ import annotations
+
 import sys
 import logging
 
@@ -27,6 +29,7 @@ from l3rds.rendering.generator import LowerThirdGenerator
 from l3rds.io.image_saver import ImageSaver
 from l3rds.io.preview import PreviewManager
 from l3rds.io.template_generator import TemplateGenerator
+from l3rds.resources.colors import ColorParser
 from l3rds.utils.logger import setup_logging, get_logger
 from l3rds.utils.exceptions import L3rdsException
 
@@ -227,13 +230,21 @@ class GeneratorWorker(QThread):
             count_success = 0
             count_failed = 0
 
+            # Let the saver know which filenames are shared by several rows
+            saver.register_filenames(extractor.collect_output_filenames(data))
+
             for index, row in data.iterrows():
                 try:
                     row_data = extractor.extract_row(row, row_index=index)
                     image = generator.generate_from_row(row_data)
 
                     filename = row_data.get_output_filename()
-                    output_path = saver.save(image, self.output_dir, filename)
+                    output_path = saver.save(
+                        image,
+                        self.output_dir,
+                        filename,
+                        disambiguator=row_data.secondary_text,
+                    )
 
                     self.progress.emit(1, f"Generated: {output_path.name}")
                     count_success += 1
@@ -910,18 +921,25 @@ class LowerThirdsGUI(QMainWindow):
             self.text_color.setText(config.text.text_color or "white")
             self.secondary_text_color.setText(config.text.secondary_text_color or "")
 
-            # Bar color and opacity - split if comma-separated
-            bar_color_str = config.bar.color or "black,0"
-            if "," in bar_color_str:
-                parts = bar_color_str.split(",")
-                self.bar_color.setText(parts[0])
-                try:
-                    self.bar_opacity_basic.setValue(int(parts[1]))
-                except (ValueError, IndexError):
-                    self.bar_opacity_basic.setValue(0)
+            # Bar color and opacity - same meaning as the renderer gives them:
+            # a trailing alpha is the opacity, a colour without alpha is opaque
+            bar_color_str = (config.bar.color or "black,0").strip()
+            bar_rgba = ColorParser.parse(bar_color_str)
+            if len(bar_rgba) == 4 and "," in bar_color_str:
+                # "blue,128" or "255,0,0,128": split the alpha off the end
+                self.bar_color.setText(bar_color_str.rsplit(",", 1)[0].strip())
+                self.bar_opacity_basic.setValue(bar_rgba[3])
+            elif len(bar_rgba) == 4:
+                # Named colour with built-in alpha ("transparent")
+                self.bar_color.setText(bar_color_str)
+                self.bar_opacity_basic.setValue(bar_rgba[3])
             else:
                 self.bar_color.setText(bar_color_str)
-                self.bar_opacity_basic.setValue(0)
+                self.bar_opacity_basic.setValue(255)
+
+            # Explicit opacity override (set by the CLI's --bar-opacity)
+            if config.bar.opacity is not None:
+                self.bar_opacity_basic.setValue(config.bar.opacity)
 
             # Text settings
             self.letter_spacing.setValue(config.text.letter_spacing)
@@ -1238,8 +1256,14 @@ class LowerThirdsGUI(QMainWindow):
         bar_opacity = self.bar_opacity_basic.value()
 
         # Format: "color,opacity" - always explicit, so opacity 0 means "no bar"
-        # (a colour without an alpha value is treated as opaque by the renderer)
-        config.bar.color = f"{bar_color},{bar_opacity}"
+        # (a colour without an alpha value is treated as opaque by the renderer).
+        # If the colour text already carries its own alpha (e.g. "blue,128" or
+        # "transparent"), keep it as typed rather than overriding it.
+        bar_color = bar_color.strip() or "black"
+        if len(ColorParser.parse(bar_color)) == 4:
+            config.bar.color = bar_color
+        else:
+            config.bar.color = f"{bar_color},{bar_opacity}"
 
         # NEW: Bar height and opacity override from Advanced Settings (0 = auto/None)
         config.bar.height = self.bar_height.value() if self.bar_height.value() > 0 else None

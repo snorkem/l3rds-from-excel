@@ -4,6 +4,8 @@ This module defines dataclasses for storing extracted and validated
 data from Excel/CSV rows.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 

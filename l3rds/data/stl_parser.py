@@ -74,8 +74,8 @@ def decode_stl_text(text_bytes: bytes, cct: str = "00") -> str:
 
     - 0x8A (CR/LF) becomes a newline
     - 0x8F (unused space) padding is removed
-    - other control codes (teletext colours 0x00-0x1F, italic/underline/boxing
-      0x80-0x85, reserved 0x86-0x9F) are dropped
+    - teletext control codes (0x00-0x1F) become a space, as they display
+    - italic/underline/boxing (0x80-0x85) and reserved codes (0x86-0x9F) are dropped
     - printable characters are decoded with the file's Character Code Table
 
     Args:
@@ -93,8 +93,13 @@ def decode_stl_text(text_bytes: bytes, cct: str = "00") -> str:
         if byte == STL_NEWLINE:
             chars.append("\n")
             pending_diacritic = ""
-        elif byte < 0x20 or 0x80 <= byte <= 0x9F:
-            # Control code (includes the 0x8F padding)
+        elif byte < 0x20:
+            # Teletext control code (colour, box, height...): it occupies a
+            # character cell and displays as a space, so it can be the only
+            # separator between two words
+            chars.append(" ")
+        elif 0x80 <= byte <= 0x9F:
+            # Non-spacing control code (italic/underline/boxing, 0x8F padding)
             continue
         elif byte < 0x80:
             char = chr(byte)
@@ -110,8 +115,9 @@ def decode_stl_text(text_bytes: bytes, cct: str = "00") -> str:
         else:
             chars.append(ISO6937_CHARS.get(byte, chr(byte)))
 
-    lines = ("".join(chars)).split("\n")
-    return "\n".join(line.strip() for line in lines if line.strip())
+    # Trim each line and collapse the runs of spaces left by control codes
+    lines = (" ".join(line.split()) for line in "".join(chars).split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 class STLSubtitle:
@@ -360,6 +366,10 @@ def parse_stl_file(stl_path, fps=None):
 
                     # Text Field: bytes 16-127 (112 bytes)
                     text_bytes = tti[16:128]
+
+                    # CF 0x01 = the text field holds a comment, not subtitle text
+                    if cf == 1:
+                        continue
 
                     # EBN 0xFE = user data, not subtitle text
                     if ebn == 0xFE:

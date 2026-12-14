@@ -24,6 +24,8 @@ For full help:
     python l3rds_from_excel.py --help
 """
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -255,6 +257,9 @@ def main() -> int:
         count_success = 0
         count_failed = 0
 
+        # Let the saver know which filenames are shared by several rows
+        saver.register_filenames(extractor.collect_output_filenames(data))
+
         for index, row in data.iterrows():
             try:
                 # Extract row data
@@ -265,7 +270,12 @@ def main() -> int:
 
                 # Save image
                 filename = row_data.get_output_filename()
-                output_path = saver.save(image, extra_args["output_dir"], filename)
+                output_path = saver.save(
+                    image,
+                    extra_args["output_dir"],
+                    filename,
+                    disambiguator=row_data.secondary_text,
+                )
 
                 print(f"✓ Generated: {output_path.name}")
                 count_success += 1

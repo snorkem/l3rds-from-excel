@@ -6,8 +6,11 @@ proper handling of bit depth, transparency, and file management.
 
 from __future__ import annotations
 
-import numpy as np
+from collections import Counter
 from pathlib import Path
+from typing import Iterable
+
+import numpy as np
 
 from PIL import Image
 
@@ -17,6 +20,9 @@ from l3rds.utils.exceptions import ImageSaveError
 from l3rds.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Longest suffix taken from the disambiguating text of a shared filename
+MAX_DISAMBIGUATOR_LENGTH = 40
 
 
 class ImageSaver:
@@ -37,28 +43,57 @@ class ImageSaver:
         # Filenames already written by this saver (lowercased, since macOS and
         # Windows filesystems are usually case-insensitive)
         self._used_filenames: set[str] = set()
+        # Base filenames known to be shared by several rows of this run (lowercased)
+        self._shared_filenames: set[str] = set()
 
-    def _unique_filename(self, filename: str) -> str:
+    def register_filenames(self, filenames: Iterable[str]) -> None:
+        """Tell the saver every base filename of the run before saving starts.
+
+        Names that occur more than once are then disambiguated for ALL the rows
+        that share them (not just the second one onwards), so a row keeps the
+        same output file when rows are reordered between runs.
+
+        Args:
+            filenames: Base filenames (without extension) of all rows
+        """
+        counts = Counter(name.lower() for name in filenames)
+        self._shared_filenames = {name for name, count in counts.items() if count > 1}
+
+    def _unique_filename(self, filename: str, disambiguator: str | None = None) -> str:
         """Return a filename not yet used by this saver.
 
         Rows that resolve to the same filename (e.g. the same person with two
-        different titles) get a numeric suffix instead of overwriting each other.
+        different titles) are told apart instead of overwriting each other:
+        first by the disambiguator (JohnDoe_Director), then by a number.
 
         Args:
             filename: Requested base filename (without extension)
+            disambiguator: Text that tells rows sharing a filename apart
+                (typically the secondary text)
 
         Returns:
-            The filename itself, or the filename with a _2, _3, ... suffix
+            The filename itself, or the filename with a suffix
         """
         candidate = filename
+        key = filename.lower()
+
+        if key in self._shared_filenames or key in self._used_filenames:
+            suffix = "".join(
+                char for char in (disambiguator or "") if char.isalnum() or char in "_-"
+            )[:MAX_DISAMBIGUATOR_LENGTH]
+            if suffix:
+                candidate = f"{filename}_{suffix}"
+
+        # Last resort: number it (rows with identical name and disambiguator)
+        base = candidate
         counter = 1
         while candidate.lower() in self._used_filenames:
             counter += 1
-            candidate = f"{filename}_{counter}"
+            candidate = f"{base}_{counter}"
 
         if candidate != filename:
             logger.warning(
-                f"Filename '{filename}' already used in this run, saving as '{candidate}'"
+                f"Filename '{filename}' is shared by several rows, saving as '{candidate}'"
             )
 
         self._used_filenames.add(candidate.lower())
@@ -69,6 +104,7 @@ class ImageSaver:
         image: Image.Image,
         output_dir: str | Path,
         filename: str,
+        disambiguator: str | None = None,
     ) -> Path:
         """Save image with configured format and settings.
 
@@ -76,6 +112,8 @@ class ImageSaver:
             image: PIL Image to save
             output_dir: Output directory
             filename: Base filename (without extension)
+            disambiguator: Text used to tell apart rows that share a filename
+                (typically the secondary text)
 
         Returns:
             Path to saved file
@@ -86,7 +124,9 @@ class ImageSaver:
         Example:
             >>> path = saver.save(image, "output/", "john_doe")
         """
-        output_path = self._get_output_path(output_dir, self._unique_filename(filename))
+        output_path = self._get_output_path(
+            output_dir, self._unique_filename(filename, disambiguator)
+        )
 
         # Check if file exists and should skip
         if self.config.skip_existing and output_path.exists():

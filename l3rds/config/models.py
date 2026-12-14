@@ -8,6 +8,8 @@ all settings for lower third image generation. These models support:
 - Type safety
 """
 
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
@@ -117,7 +119,8 @@ class OutlineConfig:
 
         if len(parts) >= 1:
             try:
-                config.width = int(parts[0].strip())
+                # int(float(...)): a numeric Excel cell arrives as "2.0"
+                config.width = int(float(parts[0].strip()))
             except ValueError:
                 logger.warning(f"Invalid outline width: {parts[0]}")
 
@@ -126,7 +129,7 @@ class OutlineConfig:
 
         if len(parts) >= 3:
             try:
-                config.opacity = int(parts[2].strip())
+                config.opacity = int(float(parts[2].strip()))
             except ValueError:
                 logger.warning(f"Invalid outline opacity: {parts[2]}")
 
@@ -449,7 +452,7 @@ class DefaultConfig:
         config = cls.from_dict(data)
 
         # Enforce JPG format constraints
-        if config.output.format == "jpg":
+        if config.output.format.lower() in ("jpg", "jpeg"):
             if config.output.bit_depth != 8:
                 logger.warning(
                     f"JPG format does not support {config.output.bit_depth}-bit depth. "

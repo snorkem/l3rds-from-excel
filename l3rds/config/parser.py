@@ -145,9 +145,9 @@ class ConfigParser:
         )
         text_group.add_argument(
             "--wrap-text",
-            action="store_true",
+            action=argparse.BooleanOptionalAction,
             default=None,
-            help="Enable text wrapping",
+            help="Enable text wrapping (--no-wrap-text to turn off a config-file setting)",
         )
         text_group.add_argument(
             "--wrap-padding",
@@ -188,9 +188,9 @@ class ConfigParser:
         effects_group = parser.add_argument_group("Text Effects")
         effects_group.add_argument(
             "--text-shadow",
-            action="store_true",
+            action=argparse.BooleanOptionalAction,
             default=None,
-            help="Enable text shadow effect",
+            help="Enable text shadow effect (--no-text-shadow to turn off a config-file setting)",
         )
         effects_group.add_argument(
             "--shadow-offset",
@@ -252,13 +252,13 @@ class ConfigParser:
         )
         output_group.add_argument(
             "--transparent",
-            action="store_true",
+            action=argparse.BooleanOptionalAction,
             default=None,
             help="Use transparent background (PNG and TIFF only, ignored for JPG)",
         )
         output_group.add_argument(
             "--skip-existing",
-            action="store_true",
+            action=argparse.BooleanOptionalAction,
             default=None,
             help="Skip generation if output file already exists",
         )
@@ -505,7 +505,7 @@ Examples:
         set_if_given(config.output, "skip_existing", args.skip_existing)
 
         # Enforce JPG format constraints
-        if config.output.format == "jpg":
+        if config.output.format.lower() in ("jpg", "jpeg"):
             if config.output.bit_depth != 8:
                 logger.warning(
                     f"JPG format does not support {config.output.bit_depth}-bit depth. "

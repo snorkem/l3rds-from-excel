@@ -5,6 +5,8 @@ Excel/CSV rows, eliminating the repetitive column-checking code from
 the original implementation.
 """
 
+from __future__ import annotations
+
 from typing import Any
 
 import pandas as pd
@@ -269,6 +271,31 @@ class ExcelRowExtractor:
             logger.debug(f"Extracted row data: {data}")
 
         return data
+
+    def collect_output_filenames(self, data: pd.DataFrame) -> list[str]:
+        """Get the base output filename of every row that can be extracted.
+
+        Used before generation starts to spot rows that would share a filename.
+        Rows that fail extraction are skipped here; the generation loop reports them.
+
+        Args:
+            data: DataFrame of all rows
+
+        Returns:
+            List of base filenames (without extension)
+        """
+        filenames: list[str] = []
+        debug, self.debug = self.debug, False  # the real pass does the debug logging
+        try:
+            for index, row in data.iterrows():
+                try:
+                    filenames.append(self.extract_row(row, row_index=index).get_output_filename())
+                except Exception:
+                    continue
+        finally:
+            self.debug = debug
+
+        return filenames
 
     def _get_required_string(
         self, row: pd.Series, column: str, row_index: int | None
