@@ -99,6 +99,43 @@ class LowerThirdBuilder:
             bar_rgb = self.color_parser.parse(self.bar_color, strict=True)
             self.bar_color_rgba = bar_rgb if len(bar_rgb) == 4 else (*bar_rgb, 255)
 
+    def _keep_wrapped_text_in_frame(self, padding: int) -> None:
+        """Move wrapped text up if it would run past the bottom of the frame.
+
+        Both text blocks move together, and never further than the top margin.
+
+        Args:
+            padding: Margin to keep clear at the top and bottom, in pixels
+        """
+        blocks = (
+            (self.row_data.main_text, self.main_font, self.main_y),
+            (self.row_data.secondary_text, self.secondary_font, self.secondary_y),
+        )
+        visible = [(text, font, y) for text, font, y in blocks if text and text.strip()]
+        if not visible:
+            return
+
+        bottom = max(
+            self.text_renderer.text_bottom(
+                self.draw,
+                y,
+                text,
+                font,
+                self.config.text.letter_spacing,
+                self.config.text.text_transform,
+                max_width=self.max_width,
+            )
+            for text, font, y in visible
+        )
+        top = min(y for _, _, y in visible)
+
+        overflow = bottom - (self.config.height - padding)
+        shift = min(overflow, max(0, top - padding))
+        if shift > 0:
+            self.main_y -= shift
+            self.secondary_y -= shift
+            logger.debug(f"Moved wrapped text up {shift}px to keep it in frame")
+
     def _get_color(self, row_value: str | None, config_value: str) -> str:
         """Get color, preferring row value over config."""
         return row_value if row_value is not None else config_value
@@ -293,6 +330,11 @@ class LowerThirdBuilder:
             if self.secondary_x < wrap_padding:
                 self.secondary_x = wrap_padding
             logger.debug(f"Applied wrap_padding constraints: min_x={wrap_padding}")
+
+        # Wrapped text grows downward from its position. If that would take it
+        # past the bottom margin, move the whole block up so it stays in frame.
+        if self.max_width is not None:
+            self._keep_wrapped_text_in_frame(padding)
 
         # Apply position offsets (row override or config)
         offset_x = self.row_data.position_offset_x if self.row_data.position_offset_x != 0 else self.config.text.position_offset_x

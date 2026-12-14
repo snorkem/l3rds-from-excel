@@ -356,18 +356,24 @@ class ConfigParser:
         """
         return """
 Excel/CSV Format:
-  Required columns (in order):
-    1. Main Text      - Primary text (typically a name)
-    2. Secondary Text - Secondary text (typically a title)
-    3. Justification  - Text position (e.g., "Lower Left", "Center Bottom")
-    4. Main Font      - Font name or path to font file
+  Columns are matched by their heading, so the order does not matter.
+  Each row becomes one image.
 
-  Optional columns:
-    - Secondary Font, File Name, Main Font Size, Secondary Font Size
-    - Padding, Main Color, Secondary Color, Background Color, Bar Color
+  Required (at least one of):
+    Main Text      - Primary text (typically a name)
+    Secondary Text - Secondary text (typically a title)
+
+  Optional columns (an empty cell uses the command-line setting):
+    - Justification (e.g. "lower left", "upper center", "center center")
+    - Main Font, Secondary Font, Main Font Size, Secondary Font Size
+    - Main Color, Secondary Color, Background Color, Bar Color
     - Text Outline, Text Shadow, Shadow Color
+    - Padding, Position Offset X, Position Offset Y
+    - Wrap Text, Wrap Padding, File Name
 
-  Note: Colors in Excel/CSV override command-line options per row.
+  Note: A value in a row overrides the command-line option for that row.
+  Text Shadow and Wrap Text can turn the effect on for a row, not off.
+  Use --generate-template for a spreadsheet with examples and instructions.
 
 Examples:
   Generate Excel template (no input/output required):

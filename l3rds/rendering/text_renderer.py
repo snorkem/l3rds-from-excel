@@ -287,11 +287,13 @@ class TextRenderer:
             lines = self.wrap_text(draw, text, font, max_width, letter_spacing, transform)
             x, y = position
 
+            # Every line moves down by the same amount. (The height of a line's
+            # own ink varies with its letters and leaves no gap between lines.)
+            line_pitch = self._line_pitch(draw, font)
+
             for line in lines:
                 self.draw_text(draw, (x, y), line, font, color, letter_spacing, "none", max_width=None)
-                # Measure line height for next Y position
-                _, line_height = self.measure_text(draw, line, font, letter_spacing, "none", max_width=None)
-                y += line_height
+                y += line_pitch
             return
 
         # Transform text
@@ -343,14 +345,16 @@ class TextRenderer:
         if max_width is not None:
             lines = self.wrap_text(draw, text, font, max_width, letter_spacing, transform)
 
-            # Measure each line
+            # Widest line; height is one line pitch per line break plus the
+            # last line, matching how draw_text places the lines
             max_line_width = 0
-            total_height = 0
+            last_line_height = 0
 
             for line in lines:
-                width, height = self.measure_text(draw, line, font, letter_spacing, "none", max_width=None)
+                width, last_line_height = self.measure_text(draw, line, font, letter_spacing, "none", max_width=None)
                 max_line_width = max(max_line_width, width)
-                total_height += height
+
+            total_height = self._line_pitch(draw, font) * (len(lines) - 1) + last_line_height
 
             return (max_line_width, total_height)
 
@@ -372,6 +376,41 @@ class TextRenderer:
         height = bbox[3] - bbox[1]
 
         return (width, height)
+
+    def text_bottom(
+        self,
+        draw: ImageDraw.ImageDraw,
+        y: int,
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        letter_spacing: int = 0,
+        transform: str = "none",
+        max_width: int | None = None,
+    ) -> int:
+        """Get the y coordinate where drawn text ends.
+
+        Args:
+            draw: ImageDraw object
+            y: Y position the text is drawn at
+            text: Text to measure
+            font: Font to use
+            letter_spacing: Character spacing in pixels
+            transform: Text transformation
+            max_width: Maximum width for wrapping (None = no wrapping)
+
+        Returns:
+            Y coordinate of the bottom of the last line (y itself for empty text)
+        """
+        if max_width is not None:
+            lines = self.wrap_text(draw, text, font, max_width, letter_spacing, transform)
+        else:
+            lines = TextTransformer.transform(text, transform).split("\n")
+
+        if not any(line.strip() for line in lines):
+            return y
+
+        last_line_bottom = draw.textbbox((0, 0), lines[-1] or "x", font=font)[3]
+        return y + self._line_pitch(draw, font) * (len(lines) - 1) + last_line_bottom
 
     def prepare_text_positions(
         self,
@@ -416,20 +455,18 @@ class TextRenderer:
             # Wrap main text
             main_lines = self.wrap_text(draw, main_text, main_font, max_width, letter_spacing, transform)
             x, y = main_position
+            line_pitch = self._line_pitch(draw, main_font)
             for line in main_lines:
                 positions.extend(self._effect_positions(draw, (x, y), line, main_font, letter_spacing))
-                # Move Y position down for next line
-                _, line_height = self.measure_text(draw, line, main_font, letter_spacing, "none", max_width=None)
-                y += line_height
+                y += line_pitch
 
             # Wrap secondary text
             secondary_lines = self.wrap_text(draw, secondary_text, secondary_font, max_width, letter_spacing, transform)
             x, y = secondary_position
+            line_pitch = self._line_pitch(draw, secondary_font)
             for line in secondary_lines:
                 positions.extend(self._effect_positions(draw, (x, y), line, secondary_font, letter_spacing))
-                # Move Y position down for next line
-                _, line_height = self.measure_text(draw, line, secondary_font, letter_spacing, "none", max_width=None)
-                y += line_height
+                y += line_pitch
 
             return positions
 
