@@ -3,3 +3,6 @@ __pycache__/
 
 # JetBrains / PyCharm project settings
 .idea/
+
+# Placeholder file, not part of the project
+dummyfile.txt
