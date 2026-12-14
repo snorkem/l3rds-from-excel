@@ -4,9 +4,13 @@ This module implements step-by-step construction of lower third images,
 breaking apart the massive 568-line generation function from the original code.
 """
 
+from __future__ import annotations
+
+import copy
+
 from PIL import Image, ImageDraw
 
-from l3rds.config.models import DefaultConfig
+from l3rds.config.models import DefaultConfig, OutlineConfig
 from l3rds.data.models import RowData
 from l3rds.rendering.effects import ShadowEffect, OutlineEffect
 from l3rds.rendering.positioning import TextDimensions, PositionStrategyFactory
@@ -91,7 +95,9 @@ class LowerThirdBuilder:
             bar_rgb = self.color_parser.parse(self.bar_color)
             self.bar_color_rgba = (*bar_rgb[:3], config.bar.opacity)
         else:
-            self.bar_color_rgba = self.color_parser.parse(self.bar_color, default_alpha=0)
+            # A colour given without alpha is opaque; the default "black,0" is invisible
+            bar_rgb = self.color_parser.parse(self.bar_color)
+            self.bar_color_rgba = bar_rgb if len(bar_rgb) == 4 else (*bar_rgb, 255)
 
     def _get_color(self, row_value: str | None, config_value: str) -> str:
         """Get color, preferring row value over config."""
@@ -130,12 +136,29 @@ class LowerThirdBuilder:
         bar_height = self.config.bar.get_height(self.config.dimensions)
         bar_y = int(self.config.height * self.config.bar.y_position_ratio)
 
+        bar_alpha = self.bar_color_rgba[3]
+        bar_box = [(0, bar_y), (self.config.width, bar_y + bar_height)]
+
+        # A fully transparent bar draws nothing (drawing it would overwrite the background)
+        if bar_alpha == 0:
+            logger.debug("Bar is fully transparent, skipping")
+            return self
+
         logger.debug(f"Drawing bar: height={bar_height}, y={bar_y}, color={self.bar_color_rgba}")
 
-        self.draw.rectangle(
-            [(0, bar_y), (self.config.width, bar_y + bar_height)],
-            fill=self.bar_color_rgba,
-        )
+        if bar_alpha == 255:
+            fill = self.bar_color_rgba if self.image.mode == "RGBA" else self.bar_color_rgba[:3]
+            self.draw.rectangle(bar_box, fill=fill)
+            return self
+
+        # Semi-transparent bar: blend it over the canvas instead of replacing pixels
+        original_mode = self.image.mode
+        overlay = Image.new("RGBA", self.image.size, (0, 0, 0, 0))
+        ImageDraw.Draw(overlay).rectangle(bar_box, fill=self.bar_color_rgba)
+        self.image = Image.alpha_composite(self.image.convert("RGBA"), overlay)
+        if original_mode != "RGBA":
+            self.image = self.image.convert(original_mode)
+        self.draw = ImageDraw.Draw(self.image)
 
         return self
 
@@ -335,8 +358,10 @@ class LowerThirdBuilder:
             max_width=self.max_width,
         )
 
-        # Override shadow color if specified in row
-        shadow_config = self.config.text.shadow
+        # Work on a per-row copy so row overrides never leak into the shared config.
+        # We only get here when the shadow is wanted (globally or by this row).
+        shadow_config = copy.copy(self.config.text.shadow)
+        shadow_config.enabled = True
         if self.row_data.shadow_color:
             shadow_config.color = self.row_data.shadow_color
 
@@ -361,7 +386,7 @@ class LowerThirdBuilder:
 
         # Override with row data if specified
         if self.row_data.text_outline:
-            outline_config = OutlineEffect.from_string(self.row_data.text_outline)
+            outline_config = OutlineConfig.from_string(self.row_data.text_outline)
 
         if not outline_config.enabled:
             return self

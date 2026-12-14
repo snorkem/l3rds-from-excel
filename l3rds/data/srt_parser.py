@@ -114,19 +114,18 @@ def parse_srt_file(srt_path, fps=30):
             # Convert SRT timecode (hours, minutes, seconds, milliseconds) to frames
             # SRT format: SubRipTime(hours, minutes, seconds, milliseconds)
 
+            # SubRipTime.ordinal is the time in whole milliseconds. Round to the
+            # nearest frame (truncating loses a frame to float error at fractional
+            # rates), then add 1 because the Timecode library's frames= argument
+            # is 1-based: frames=1 is 00:00:00:00.
+
             # Time In
-            start = srt_sub.start
-            start_seconds = start.hours * 3600 + start.minutes * 60 + start.seconds + start.milliseconds / 1000.0
-            start_frames = int(start_seconds * fps)
-            # Timecode library requires frames >= 1, so use max(1, frames)
-            time_in = Timecode(fps, frames=max(1, start_frames))
+            start_frames = round(srt_sub.start.ordinal * fps / 1000)
+            time_in = Timecode(fps, frames=start_frames + 1)
 
             # Time Out
-            end = srt_sub.end
-            end_seconds = end.hours * 3600 + end.minutes * 60 + end.seconds + end.milliseconds / 1000.0
-            end_frames = int(end_seconds * fps)
-            # Timecode library requires frames >= 1, so use max(1, frames)
-            time_out = Timecode(fps, frames=max(1, end_frames))
+            end_frames = round(srt_sub.end.ordinal * fps / 1000)
+            time_out = Timecode(fps, frames=end_frames + 1)
 
             # Get text (remove any formatting tags if present)
             text = srt_sub.text.strip()

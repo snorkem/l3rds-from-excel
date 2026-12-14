@@ -137,13 +137,15 @@ class RowData:
             >>> row.get_output_filename()
             'john'
         """
-        if self.file_name:
-            return self._sanitize_filename(self.file_name)
-        elif self.main_text:
-            return self._sanitize_filename(self.main_text)
-        else:
-            # Fall back to secondary_text if main_text is empty
-            return self._sanitize_filename(self.secondary_text)
+        # Try file_name, then main_text, then secondary_text; skip any that
+        # sanitize down to nothing (e.g. text with no letters or digits)
+        for candidate in (self.file_name, self.main_text, self.secondary_text):
+            if candidate:
+                safe = self._sanitize_filename(candidate)
+                if safe.strip("._-"):
+                    return safe
+
+        return "untitled"
 
     @staticmethod
     def _sanitize_filename(filename: str) -> str:

@@ -3,17 +3,115 @@ STL Parser Module for EBU N19 STL Subtitle Files
 
 This module provides functionality to parse EBU N19 STL (EBU Tech 3264) subtitle files
 and match subtitle text with EDL events based on timecode overlap.
-ßß
+
 Author: Claude Code
 Date: 2025-10-18
 """
 
+from __future__ import annotations
+
 import struct
 import logging
+import unicodedata
 from pathlib import Path
 from timecode import Timecode
 
 logger = logging.getLogger(__name__)
+
+# --- EBU Tech 3264 text field (TF) decoding -------------------------------
+
+# Control codes inside the text field
+STL_NEWLINE = 0x8A  # CR/LF
+STL_UNUSED_SPACE = 0x8F  # padding after the end of the text
+
+# Character Code Table (GSI bytes 12-13) -> Python codec for bytes >= 0xA0.
+# "00" (Latin, ISO 6937) has no stdlib codec and is decoded by hand below.
+STL_CCT_CODECS = {
+    "01": "iso8859_5",  # Latin/Cyrillic
+    "02": "iso8859_6",  # Latin/Arabic
+    "03": "iso8859_7",  # Latin/Greek
+    "04": "iso8859_8",  # Latin/Hebrew
+}
+
+# ISO 6937 non-spacing diacritics: these PRECEDE the letter they modify
+ISO6937_DIACRITICS = {
+    0xC1: "\u0300",  # grave
+    0xC2: "\u0301",  # acute
+    0xC3: "\u0302",  # circumflex
+    0xC4: "\u0303",  # tilde
+    0xC5: "\u0304",  # macron
+    0xC6: "\u0306",  # breve
+    0xC7: "\u0307",  # dot above
+    0xC8: "\u0308",  # diaeresis
+    0xCA: "\u030A",  # ring above
+    0xCB: "\u0327",  # cedilla
+    0xCD: "\u030B",  # double acute
+    0xCE: "\u0328",  # ogonek
+    0xCF: "\u030C",  # caron
+}
+
+# ISO 6937 single-byte characters that differ from Latin-1
+ISO6937_CHARS = {
+    0xA4: "$", 0xA6: "", 0xA8: "\u00A4", 0xA9: "\u2018", 0xAA: "\u201C",
+    0xAC: "\u2190", 0xAD: "\u2191", 0xAE: "\u2192", 0xAF: "\u2193",
+    0xB4: "\u00D7", 0xB8: "\u00F7", 0xB9: "\u2019", 0xBA: "\u201D",
+    0xD0: "\u2015", 0xD1: "\u00B9", 0xD2: "\u00AE", 0xD3: "\u00A9",
+    0xD4: "\u2122", 0xD5: "\u266A", 0xD6: "\u00AC", 0xD7: "\u00A6",
+    0xDC: "\u215B", 0xDD: "\u215C", 0xDE: "\u215D", 0xDF: "\u215E",
+    0xE0: "\u2126", 0xE1: "\u00C6", 0xE2: "\u0110", 0xE3: "\u00AA",
+    0xE4: "\u0126", 0xE6: "\u0132", 0xE7: "\u013F", 0xE8: "\u0141",
+    0xE9: "\u00D8", 0xEA: "\u0152", 0xEB: "\u00BA", 0xEC: "\u00DE",
+    0xED: "\u0166", 0xEE: "\u014A", 0xEF: "\u0149",
+    0xF0: "\u0138", 0xF1: "\u00E6", 0xF2: "\u0111", 0xF3: "\u00F0",
+    0xF4: "\u0127", 0xF5: "\u0131", 0xF6: "\u0133", 0xF7: "\u0140",
+    0xF8: "\u0142", 0xF9: "\u00F8", 0xFA: "\u0153", 0xFB: "\u00DF",
+    0xFC: "\u00FE", 0xFD: "\u0167", 0xFE: "\u014B", 0xFF: "\u00AD",
+}
+
+
+def decode_stl_text(text_bytes: bytes, cct: str = "00") -> str:
+    """Decode an STL text field (TF) into a plain string.
+
+    - 0x8A (CR/LF) becomes a newline
+    - 0x8F (unused space) padding is removed
+    - other control codes (teletext colours 0x00-0x1F, italic/underline/boxing
+      0x80-0x85, reserved 0x86-0x9F) are dropped
+    - printable characters are decoded with the file's Character Code Table
+
+    Args:
+        text_bytes: Raw text field bytes (may span several TTI blocks)
+        cct: Character Code Table number from the GSI block ("00"-"04")
+
+    Returns:
+        Decoded text, one line per subtitle row, with blank lines removed
+    """
+    codec = STL_CCT_CODECS.get(cct)
+    chars: list[str] = []
+    pending_diacritic = ""
+
+    for byte in text_bytes:
+        if byte == STL_NEWLINE:
+            chars.append("\n")
+            pending_diacritic = ""
+        elif byte < 0x20 or 0x80 <= byte <= 0x9F:
+            # Control code (includes the 0x8F padding)
+            continue
+        elif byte < 0x80:
+            char = chr(byte)
+            if pending_diacritic:
+                # Diacritic + letter -> single composed character where one exists
+                char = unicodedata.normalize("NFC", char + pending_diacritic)
+                pending_diacritic = ""
+            chars.append(char)
+        elif codec:
+            chars.append(bytes([byte]).decode(codec, errors="ignore"))
+        elif byte in ISO6937_DIACRITICS:
+            pending_diacritic = ISO6937_DIACRITICS[byte]
+        else:
+            chars.append(ISO6937_CHARS.get(byte, chr(byte)))
+
+    lines = ("".join(chars)).split("\n")
+    return "\n".join(line.strip() for line in lines if line.strip())
 
 
 class STLSubtitle:
@@ -226,6 +324,13 @@ def parse_stl_file(stl_path, fps=None):
             if len(gsi) < 1024:
                 raise ValueError(f"Invalid STL file (too small): {stl_path}")
 
+            # Character Code Table (GSI bytes 12-13): which character set the text uses
+            cct = gsi[12:14].decode('ascii', errors='ignore').strip() or "00"
+            logger.debug(f"Character code table: {cct}")
+
+            # Text of subtitles that continue across extension blocks, keyed by (SGN, SN)
+            pending_text = {}
+
             # Parse TTI blocks (128 bytes each)
             block_num = 0
             while True:
@@ -256,12 +361,21 @@ def parse_stl_file(stl_path, fps=None):
                     # Text Field: bytes 16-127 (112 bytes)
                     text_bytes = tti[16:128]
 
-                    # Skip if this is an extension block (EBN != 255)
-                    if ebn != 255:
+                    # EBN 0xFE = user data, not subtitle text
+                    if ebn == 0xFE:
                         continue
 
-                    # Decode text (Latin-1 encoding, remove 0x8F padding)
-                    text = text_bytes.replace(b'\x8f', b'').decode('latin-1', errors='ignore').strip()
+                    # EBN 0x00-0xEF = the text continues in the next block of this
+                    # subtitle; hold on to it until the last block (EBN 0xFF) arrives
+                    text_bytes = text_bytes.replace(bytes([STL_UNUSED_SPACE]), b'')
+                    if ebn != 0xFF:
+                        pending_text[(sgn, sn)] = pending_text.get((sgn, sn), b'') + text_bytes
+                        continue
+
+                    text_bytes = pending_text.pop((sgn, sn), b'') + text_bytes
+
+                    # Decode text (line breaks, control codes, character set)
+                    text = decode_stl_text(text_bytes, cct)
 
                     # Skip empty subtitles
                     if not text:

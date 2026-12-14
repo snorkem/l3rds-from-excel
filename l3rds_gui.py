@@ -1237,11 +1237,9 @@ class LowerThirdsGUI(QMainWindow):
         bar_color = self.bar_color.text()
         bar_opacity = self.bar_opacity_basic.value()
 
-        # Format: "color,opacity" - but only add opacity if not default (0)
-        if bar_opacity > 0:
-            config.bar.color = f"{bar_color},{bar_opacity}"
-        else:
-            config.bar.color = bar_color
+        # Format: "color,opacity" - always explicit, so opacity 0 means "no bar"
+        # (a colour without an alpha value is treated as opaque by the renderer)
+        config.bar.color = f"{bar_color},{bar_opacity}"
 
         # NEW: Bar height and opacity override from Advanced Settings (0 = auto/None)
         config.bar.height = self.bar_height.value() if self.bar_height.value() > 0 else None

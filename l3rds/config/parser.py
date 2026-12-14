@@ -4,6 +4,8 @@ This module provides a unified parser for converting command-line arguments
 into configuration objects.
 """
 
+from __future__ import annotations
+
 import argparse
 from typing import Any
 
@@ -67,22 +69,22 @@ class ConfigParser:
         # Dimensions
         dims_group = parser.add_argument_group("Dimensions")
         dims_group.add_argument(
-            "--width", type=int, default=1920, help="Image width (default: 1920)"
+            "--width", type=int, default=None, help="Image width (default: 1920)"
         )
         dims_group.add_argument(
-            "--height", type=int, default=1080, help="Image height (default: 1080)"
+            "--height", type=int, default=None, help="Image height (default: 1080)"
         )
 
         # Colors
         color_group = parser.add_argument_group("Colors")
         color_group.add_argument(
             "--bg-color",
-            default="black",
+            default=None,
             help="Background color (default: black)",
         )
         color_group.add_argument(
             "--text-color",
-            default="white",
+            default=None,
             help="Main text color (default: white)",
         )
         color_group.add_argument(
@@ -92,7 +94,7 @@ class ConfigParser:
         )
         color_group.add_argument(
             "--bar-color",
-            default="black,0",
+            default=None,
             help="Lower third bar color with optional alpha (default: black,0)",
         )
 
@@ -100,7 +102,7 @@ class ConfigParser:
         font_group = parser.add_argument_group("Font Settings")
         font_group.add_argument(
             "--main-font",
-            default="Arial",
+            default=None,
             help="Main font name or path to font file (default: Arial)",
         )
         font_group.add_argument(
@@ -126,7 +128,7 @@ class ConfigParser:
         text_group.add_argument(
             "--letter-spacing",
             type=int,
-            default=0,
+            default=None,
             help="Character spacing in pixels (default: 0)",
         )
         text_group.add_argument(
@@ -137,13 +139,14 @@ class ConfigParser:
         )
         text_group.add_argument(
             "--text-transform",
-            default="none",
+            default=None,
             choices=["none", "upper", "lower", "title", "capitalize", "swapcase"],
             help="Text case transformation (default: none)",
         )
         text_group.add_argument(
             "--wrap-text",
             action="store_true",
+            default=None,
             help="Enable text wrapping",
         )
         text_group.add_argument(
@@ -155,18 +158,18 @@ class ConfigParser:
         text_group.add_argument(
             "--position-offset-x",
             type=int,
-            default=0,
+            default=None,
             help="Horizontal text position offset in pixels (positive=right, negative=left)",
         )
         text_group.add_argument(
             "--position-offset-y",
             type=int,
-            default=0,
+            default=None,
             help="Vertical text position offset in pixels (positive=down, negative=up)",
         )
         text_group.add_argument(
             "--default-justification",
-            default="lower left",
+            default=None,
             choices=[
                 "lower left", "lower center", "lower right",
                 "upper left", "upper center", "upper right",
@@ -186,28 +189,29 @@ class ConfigParser:
         effects_group.add_argument(
             "--text-shadow",
             action="store_true",
+            default=None,
             help="Enable text shadow effect",
         )
         effects_group.add_argument(
             "--shadow-offset",
-            default="2,2",
+            default=None,
             help="Shadow offset as X,Y in pixels (default: 2,2)",
         )
         effects_group.add_argument(
             "--shadow-blur",
             type=int,
-            default=20,
+            default=None,
             help="Shadow blur amount 1-100 (default: 20)",
         )
         effects_group.add_argument(
             "--shadow-color",
-            default="black",
+            default=None,
             help="Shadow color (default: black)",
         )
         effects_group.add_argument(
             "--shadow-opacity",
             type=int,
-            default=128,
+            default=None,
             help="Shadow opacity 0-255 (default: 128)",
         )
         effects_group.add_argument(
@@ -235,25 +239,27 @@ class ConfigParser:
         output_group = parser.add_argument_group("Output Settings")
         output_group.add_argument(
             "--format",
-            default="png",
+            default=None,
             choices=["png", "jpg", "tiff"],
             help="Output format (default: png)",
         )
         output_group.add_argument(
             "--bit-depth",
             type=int,
-            default=16,
+            default=None,
             choices=[8, 16],
             help="Bit depth for TIFF images (default: 16). JPG is always 8-bit.",
         )
         output_group.add_argument(
             "--transparent",
             action="store_true",
+            default=None,
             help="Use transparent background (PNG and TIFF only, ignored for JPG)",
         )
         output_group.add_argument(
             "--skip-existing",
             action="store_true",
+            default=None,
             help="Skip generation if output file already exists",
         )
 
@@ -392,13 +398,20 @@ Examples:
         else:
             config = DefaultConfig()
 
-        # Override with command-line arguments
+        # Override with the command-line arguments that were actually given
         self._apply_args_to_config(config, parsed)
+
+        # In subtitle mode the only positional is the output directory, but
+        # argparse binds a lone positional to input_file - move it across.
+        input_file = parsed.input_file
+        output_dir = parsed.output_dir
+        if parsed.subtitle_file and output_dir is None and input_file is not None:
+            output_dir, input_file = input_file, None
 
         # Extra arguments not in DefaultConfig
         extra_args = {
-            "input_file": parsed.input_file,
-            "output_dir": parsed.output_dir,
+            "input_file": input_file,
+            "output_dir": output_dir,
             "test_mode": parsed.test,
             "generate_template": parsed.generate_template,
             "subtitle_file": parsed.subtitle_file,
@@ -411,50 +424,60 @@ Examples:
     def _apply_args_to_config(self, config: DefaultConfig, args: argparse.Namespace) -> None:
         """Apply parsed arguments to configuration object.
 
+        Only options the user actually passed are applied; everything else
+        keeps the value already in the config (from --config or the defaults).
+
         Args:
             config: Configuration to modify
             args: Parsed arguments
         """
+        def set_if_given(target: object, attr: str, value: Any) -> None:
+            """Set an attribute only when the option was passed on the command line.
+
+            Options default to None, so values loaded from --config (or the
+            DefaultConfig defaults) survive unless explicitly overridden.
+            """
+            if value is not None:
+                setattr(target, attr, value)
+
         # Basic settings
-        config.width = args.width
-        config.height = args.height
-        config.bg_color = args.bg_color
+        set_if_given(config, "width", args.width)
+        set_if_given(config, "height", args.height)
+        set_if_given(config, "bg_color", args.bg_color)
 
         # Logging
         if args.quiet:
             config.log_level = "WARNING"
         elif args.verbose or args.debug:
             config.log_level = "DEBUG"
-        else:
-            config.log_level = "INFO"
 
-        config.debug = args.debug
-        config.log_file = args.log_file
+        if args.debug:
+            config.debug = True
+        set_if_given(config, "log_file", args.log_file)
 
         # Text configuration
-        config.text.text_color = args.text_color
-        config.text.secondary_text_color = args.secondary_text_color
-        config.text.letter_spacing = args.letter_spacing
-        config.text.vertical_spacing = args.vertical_spacing
-        config.text.text_transform = args.text_transform
-        config.text.wrap_text = args.wrap_text
-        config.text.wrap_padding = args.wrap_padding
-        config.text.position_offset_x = args.position_offset_x
-        config.text.position_offset_y = args.position_offset_y
+        set_if_given(config.text, "text_color", args.text_color)
+        set_if_given(config.text, "secondary_text_color", args.secondary_text_color)
+        set_if_given(config.text, "letter_spacing", args.letter_spacing)
+        set_if_given(config.text, "vertical_spacing", args.vertical_spacing)
+        set_if_given(config.text, "text_transform", args.text_transform)
+        set_if_given(config.text, "wrap_text", args.wrap_text)
+        set_if_given(config.text, "wrap_padding", args.wrap_padding)
+        set_if_given(config.text, "position_offset_x", args.position_offset_x)
+        set_if_given(config.text, "position_offset_y", args.position_offset_y)
 
         # Font configuration
-        config.text.main_font = args.main_font
-        config.text.secondary_font = args.secondary_font
-        config.text.main_font_size = args.main_font_size
-        config.text.secondary_font_size = args.secondary_font_size
+        set_if_given(config.text, "main_font", args.main_font)
+        set_if_given(config.text, "secondary_font", args.secondary_font)
+        set_if_given(config.text, "main_font_size", args.main_font_size)
+        set_if_given(config.text, "secondary_font_size", args.secondary_font_size)
 
         # Position configuration
-        config.default_justification = args.default_justification
-        if args.padding is not None:
-            config.text.padding = args.padding
+        set_if_given(config, "default_justification", args.default_justification)
+        set_if_given(config, "padding", args.padding)
 
         # Shadow configuration
-        config.text.shadow.enabled = args.text_shadow
+        set_if_given(config.text.shadow, "enabled", args.text_shadow)
         if args.shadow_offset:
             parts = args.shadow_offset.split(",")
             if len(parts) >= 1:
@@ -462,24 +485,24 @@ Examples:
             if len(parts) >= 2:
                 config.text.shadow.offset_y = int(parts[1])
 
-        config.text.shadow.blur = args.shadow_blur
-        config.text.shadow.color = args.shadow_color
-        config.text.shadow.opacity = args.shadow_opacity
+        set_if_given(config.text.shadow, "blur", args.shadow_blur)
+        set_if_given(config.text.shadow, "color", args.shadow_color)
+        set_if_given(config.text.shadow, "opacity", args.shadow_opacity)
 
         # Outline configuration
         if args.text_outline:
             config.text.outline = OutlineConfig.from_string(args.text_outline)
 
         # Bar configuration
-        config.bar.color = args.bar_color
-        config.bar.height = args.bar_height
-        config.bar.opacity = args.bar_opacity
+        set_if_given(config.bar, "color", args.bar_color)
+        set_if_given(config.bar, "height", args.bar_height)
+        set_if_given(config.bar, "opacity", args.bar_opacity)
 
         # Output configuration
-        config.output.format = args.format
-        config.output.bit_depth = args.bit_depth
-        config.output.transparent = args.transparent
-        config.output.skip_existing = args.skip_existing
+        set_if_given(config.output, "format", args.format)
+        set_if_given(config.output, "bit_depth", args.bit_depth)
+        set_if_given(config.output, "transparent", args.transparent)
+        set_if_given(config.output, "skip_existing", args.skip_existing)
 
         # Enforce JPG format constraints
         if config.output.format == "jpg":
