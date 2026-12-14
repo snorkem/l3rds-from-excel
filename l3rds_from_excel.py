@@ -26,6 +26,7 @@ For full help:
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
@@ -59,6 +60,11 @@ def main() -> int:
         # Parse arguments
         parser = ConfigParser()
         config, extra_args = parser.parse_args()
+
+        # Apply --quiet / --verbose / --debug / --log-file (or the config file's
+        # log settings); until now logging runs with its INFO console default
+        log_level = getattr(logging, str(config.log_level).upper(), logging.INFO)
+        setup_logging(level=log_level, log_file=config.log_file)
 
         # Handle template generation mode
         if extra_args["generate_template"]:
@@ -108,15 +114,18 @@ def main() -> int:
             logger = get_logger(__name__)
             logger.info("Starting Lower Thirds Generator - Subtitle Mode")
 
-            # Validate output directory
+            # Validate configuration and output directory
+            ConfigValidator.validate(config)
             ConfigValidator.validate_output_dir(extra_args["output_dir"], create=True)
 
             # Load subtitle file
             subtitle_loader = SubtitleLoader()
             logger.info(f"Loading subtitle file: {extra_args['subtitle_file']}")
-            subtitles, fps = subtitle_loader.load(extra_args["subtitle_file"])
+            subtitles, fps = subtitle_loader.load(
+                extra_args["subtitle_file"], fps=extra_args.get("subtitle_fps")
+            )
 
-            logger.info(f"Loaded {len(subtitles)} subtitles (detected {fps} fps)")
+            logger.info(f"Loaded {len(subtitles)} subtitles at {fps} fps")
 
             # Create subtitle extractor
             extractor = SubtitleRowExtractor(

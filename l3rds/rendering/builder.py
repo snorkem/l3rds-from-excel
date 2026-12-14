@@ -92,11 +92,11 @@ class LowerThirdBuilder:
 
         # Apply bar opacity override if specified
         if config.bar.opacity is not None:
-            bar_rgb = self.color_parser.parse(self.bar_color)
+            bar_rgb = self.color_parser.parse(self.bar_color, strict=True)
             self.bar_color_rgba = (*bar_rgb[:3], config.bar.opacity)
         else:
             # A colour given without alpha is opaque; the default "black,0" is invisible
-            bar_rgb = self.color_parser.parse(self.bar_color)
+            bar_rgb = self.color_parser.parse(self.bar_color, strict=True)
             self.bar_color_rgba = bar_rgb if len(bar_rgb) == 4 else (*bar_rgb, 255)
 
     def _get_color(self, row_value: str | None, config_value: str) -> str:
@@ -114,10 +114,10 @@ class LowerThirdBuilder:
         # Determine image mode
         if self.config.output.transparent:
             mode = "RGBA"
-            bg_rgba = self.color_parser.parse(self.bg_color, default_alpha=0)
+            bg_rgba = self.color_parser.parse(self.bg_color, default_alpha=0, strict=True)
         else:
             mode = "RGB"
-            bg_rgba = self.color_parser.parse(self.bg_color)
+            bg_rgba = self.color_parser.parse(self.bg_color, strict=True)
 
         self.image = Image.new(mode, (self.config.width, self.config.height), color=bg_rgba)
         self.draw = ImageDraw.Draw(self.image)

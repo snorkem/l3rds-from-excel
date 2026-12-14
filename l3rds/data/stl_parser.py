@@ -254,16 +254,16 @@ def detect_stl_fps(stl_path):
 
             # Infer FPS from max frame number
             if max_frame <= 23:
-                logger.warning(f"Inferred 23.976 fps from max frame {max_frame} (ambiguous - consider using --stl-fps)")
+                logger.warning(f"Inferred 23.976 fps from max frame {max_frame} (ambiguous - consider using --subtitle-fps)")
                 return 23.976
             elif max_frame <= 24:
-                logger.warning(f"Inferred 24 fps from max frame {max_frame} (ambiguous - consider using --stl-fps)")
+                logger.warning(f"Inferred 24 fps from max frame {max_frame} (ambiguous - consider using --subtitle-fps)")
                 return 24.0
             elif max_frame <= 25:
-                logger.warning(f"Inferred 25 fps from max frame {max_frame} (ambiguous - consider using --stl-fps)")
+                logger.warning(f"Inferred 25 fps from max frame {max_frame} (ambiguous - consider using --subtitle-fps)")
                 return 25.0
             elif max_frame <= 29:
-                logger.warning(f"Inferred 29.97 fps from max frame {max_frame} (ambiguous - consider using --stl-fps)")
+                logger.warning(f"Inferred 29.97 fps from max frame {max_frame} (ambiguous - consider using --subtitle-fps)")
                 return 29.97
             else:
                 logger.warning(f"Inferred 30 fps from max frame {max_frame}")
@@ -316,7 +316,7 @@ def parse_stl_file(stl_path, fps=None):
         else:
             raise ValueError(
                 f"Cannot auto-detect FPS for {stl_path}. "
-                "Please specify FPS using --stl-fps argument or GUI FPS controls."
+                "Please specify FPS using --subtitle-fps argument or the GUI Frame Rate control."
             )
 
     # Parse STL file

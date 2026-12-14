@@ -131,11 +131,11 @@ class SubtitleRowExtractor:
         Returns:
             Formatted string like "01-00-05-12" (HH-MM-SS-FF)
         """
-        # Timecode.__str__() returns "HH:MM:SS:FF"
+        # Timecode.__str__() returns "HH:MM:SS:FF", or "HH:MM:SS;FF" for drop-frame
         tc_str = str(timecode)
 
-        # Replace colons with dashes for filesystem compatibility
-        return tc_str.replace(":", "-")
+        # Replace the separators with dashes for filesystem compatibility
+        return tc_str.replace(":", "-").replace(";", "-")
 
     @staticmethod
     def _sanitize_text_for_filename(text: str, max_length: int = 30) -> str:

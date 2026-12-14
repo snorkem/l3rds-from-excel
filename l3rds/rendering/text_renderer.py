@@ -4,6 +4,8 @@ This module provides functionality for rendering text with various effects
 like letter spacing and text transformations.
 """
 
+from __future__ import annotations
+
 from PIL import ImageDraw, ImageFont
 
 from l3rds.resources.colors import ColorParser
@@ -74,6 +76,110 @@ class TextRenderer:
             color_parser: ColorParser instance (creates default if None)
         """
         self.color_parser = color_parser or ColorParser()
+
+    @staticmethod
+    def _uses_spacing(text: str, letter_spacing: int) -> bool:
+        """Check whether text must be laid out character by character."""
+        return letter_spacing != 0 and len(text) > 1
+
+    @staticmethod
+    def _line_pitch(draw: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFont) -> int:
+        """Get the vertical distance between lines, as Pillow's multi-line layout uses."""
+        one_line = draw.textbbox((0, 0), "A", font=font)
+        two_lines = draw.textbbox((0, 0), "A\nA", font=font)
+        return two_lines[3] - one_line[3]
+
+    @staticmethod
+    def _spaced_offsets(
+        draw: ImageDraw.ImageDraw,
+        line: str,
+        font: ImageFont.FreeTypeFont,
+        letter_spacing: int,
+    ) -> tuple[list[tuple[int, str]], int]:
+        """Lay out one line with letter spacing.
+
+        Each character advances by its normal (kerned) width plus
+        letter_spacing pixels, so the value really is pixels and negative
+        values tighten the text.
+
+        Args:
+            draw: ImageDraw object
+            line: Single line of text (no newlines)
+            font: Font to use
+            letter_spacing: Extra pixels between characters (may be negative)
+
+        Returns:
+            Tuple of (list of (x offset, character), total line width)
+        """
+        offsets: list[tuple[int, str]] = []
+        x = 0.0
+
+        for index, char in enumerate(line):
+            offsets.append((round(x), char))
+            if index < len(line) - 1:
+                # Advance to the next character, keeping the font's kerning:
+                # length of the pair minus the length of its second character
+                pair = line[index:index + 2]
+                advance = draw.textlength(pair, font=font) - draw.textlength(pair[1], font=font)
+                x += advance + letter_spacing
+            else:
+                x += draw.textlength(char, font=font)
+
+        return offsets, max(0, round(x))
+
+    def _spaced_glyphs(
+        self,
+        draw: ImageDraw.ImageDraw,
+        position: tuple[int, int],
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        letter_spacing: int,
+    ) -> list[tuple[tuple[int, int], str]]:
+        """Get the position of every character of letter-spaced text.
+
+        Args:
+            draw: ImageDraw object
+            position: (x, y) of the text block
+            text: Text to lay out (may contain newlines)
+            font: Font to use
+            letter_spacing: Extra pixels between characters
+
+        Returns:
+            List of ((x, y), character)
+        """
+        x, y = position
+        line_pitch = self._line_pitch(draw, font) if "\n" in text else 0
+        glyphs: list[tuple[tuple[int, int], str]] = []
+
+        for line in text.split("\n"):
+            offsets, _ = self._spaced_offsets(draw, line, font, letter_spacing)
+            glyphs.extend(((x + offset, y), char) for offset, char in offsets)
+            y += line_pitch
+
+        return glyphs
+
+    def _effect_positions(
+        self,
+        draw: ImageDraw.ImageDraw,
+        position: tuple[int, int],
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        letter_spacing: int,
+    ) -> list[tuple[tuple[int, int], str, ImageFont.FreeTypeFont]]:
+        """Get (position, text, font) entries that reproduce how text is drawn.
+
+        Letter-spaced text is returned one character per entry, so shadows and
+        outlines land exactly under the characters.
+        """
+        if self._uses_spacing(text, letter_spacing):
+            return [
+                (glyph_position, char, font)
+                for glyph_position, char in self._spaced_glyphs(
+                    draw, position, text, font, letter_spacing
+                )
+            ]
+
+        return [(position, text, font)]
 
     def wrap_text(
         self,
@@ -192,24 +298,16 @@ class TextRenderer:
         transformed_text = TextTransformer.transform(text, transform)
 
         # Parse color
-        text_color = self.color_parser.parse(color)
+        text_color = self.color_parser.parse(color, strict=True)
 
         x, y = position
 
-        # Handle letter spacing
-        if letter_spacing < 0 and len(transformed_text) > 1:
-            # Negative spacing: draw each character individually
-            for char in transformed_text:
-                draw.text((x, y), char, font=font, fill=text_color)
-                char_bbox = draw.textbbox((0, 0), char, font=font)
-                char_width = char_bbox[2] - char_bbox[0]
-                x += char_width + letter_spacing
-
-        elif letter_spacing > 0:
-            # Positive spacing: add spaces between characters
-            spaced_text = " ".join(transformed_text)
-            draw.text((x, y), spaced_text, font=font, fill=text_color)
-
+        if self._uses_spacing(transformed_text, letter_spacing):
+            # Letter spacing: place each character individually
+            for glyph_position, char in self._spaced_glyphs(
+                draw, (x, y), transformed_text, font, letter_spacing
+            ):
+                draw.text(glyph_position, char, font=font, fill=text_color)
         else:
             # No special spacing
             draw.text((x, y), transformed_text, font=font, fill=text_color)
@@ -259,29 +357,16 @@ class TextRenderer:
         # Transform text
         transformed_text = TextTransformer.transform(text, transform)
 
-        if letter_spacing > 0:
-            # Measure with spaces
-            spaced_text = " ".join(transformed_text)
-            bbox = draw.textbbox((0, 0), spaced_text, font=font)
-        elif letter_spacing < 0 and len(transformed_text) > 1:
-            # Calculate cumulative width for negative spacing
-            total_width = 0
-            max_height = 0
+        # Height is the same with or without letter spacing
+        bbox = draw.textbbox((0, 0), transformed_text, font=font)
 
-            for i, char in enumerate(transformed_text):
-                char_bbox = draw.textbbox((0, 0), char, font=font)
-                char_width = char_bbox[2] - char_bbox[0]
-                char_height = char_bbox[3] - char_bbox[1]
-                total_width += char_width
-                # Add spacing between characters (not after the last one)
-                if i < len(transformed_text) - 1:
-                    total_width += letter_spacing
-                max_height = max(max_height, char_height)
-
-            return (total_width, max_height)
-        else:
-            # Normal measurement
-            bbox = draw.textbbox((0, 0), transformed_text, font=font)
+        if self._uses_spacing(transformed_text, letter_spacing):
+            # Width of the widest line, laid out character by character
+            width = max(
+                self._spaced_offsets(draw, line, font, letter_spacing)[1]
+                for line in transformed_text.split("\n")
+            )
+            return (width, bbox[3] - bbox[1])
 
         width = bbox[2] - bbox[0]
         height = bbox[3] - bbox[1]
@@ -332,12 +417,7 @@ class TextRenderer:
             main_lines = self.wrap_text(draw, main_text, main_font, max_width, letter_spacing, transform)
             x, y = main_position
             for line in main_lines:
-                # Handle letter spacing for position preparation
-                if letter_spacing > 0:
-                    line_spaced = " ".join(line)
-                else:
-                    line_spaced = line
-                positions.append(((x, y), line_spaced, main_font))
+                positions.extend(self._effect_positions(draw, (x, y), line, main_font, letter_spacing))
                 # Move Y position down for next line
                 _, line_height = self.measure_text(draw, line, main_font, letter_spacing, "none", max_width=None)
                 y += line_height
@@ -346,12 +426,7 @@ class TextRenderer:
             secondary_lines = self.wrap_text(draw, secondary_text, secondary_font, max_width, letter_spacing, transform)
             x, y = secondary_position
             for line in secondary_lines:
-                # Handle letter spacing for position preparation
-                if letter_spacing > 0:
-                    line_spaced = " ".join(line)
-                else:
-                    line_spaced = line
-                positions.append(((x, y), line_spaced, secondary_font))
+                positions.extend(self._effect_positions(draw, (x, y), line, secondary_font, letter_spacing))
                 # Move Y position down for next line
                 _, line_height = self.measure_text(draw, line, secondary_font, letter_spacing, "none", max_width=None)
                 y += line_height
@@ -363,15 +438,7 @@ class TextRenderer:
         main_text_transformed = TextTransformer.transform(main_text, transform)
         secondary_text_transformed = TextTransformer.transform(secondary_text, transform)
 
-        # Handle letter spacing for position preparation
-        if letter_spacing > 0:
-            main_text_spaced = " ".join(main_text_transformed)
-            secondary_text_spaced = " ".join(secondary_text_transformed)
-        else:
-            main_text_spaced = main_text_transformed
-            secondary_text_spaced = secondary_text_transformed
-
-        return [
-            (main_position, main_text_spaced, main_font),
-            (secondary_position, secondary_text_spaced, secondary_font),
-        ]
+        return (
+            self._effect_positions(draw, main_position, main_text_transformed, main_font, letter_spacing)
+            + self._effect_positions(draw, secondary_position, secondary_text_transformed, secondary_font, letter_spacing)
+        )

@@ -17,9 +17,28 @@ from l3rds.config.models import (
     BarConfig,
     OutputConfig,
 )
+from l3rds.data.subtitle_loader import SUBTITLE_FRAME_RATES
 from l3rds.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _subtitle_frame_rate(value: str) -> float:
+    """argparse type for --subtitle-fps: a supported timeline frame rate."""
+    try:
+        rate = float(value)
+    except ValueError:
+        rate = None
+
+    # 23.98 is the usual shorthand for 23.976
+    if rate == 23.98:
+        rate = 23.976
+
+    if rate not in SUBTITLE_FRAME_RATES:
+        choices = ", ".join(f"{supported:g}" for supported in SUBTITLE_FRAME_RATES)
+        raise argparse.ArgumentTypeError(f"invalid frame rate {value!r} (choose from {choices})")
+
+    return rate
 
 
 class ConfigParser:
@@ -273,6 +292,16 @@ class ConfigParser:
             help="Path to STL or SRT subtitle file (alternative to Excel/CSV input)",
         )
         subtitle_group.add_argument(
+            "--subtitle-fps",
+            type=_subtitle_frame_rate,
+            default=None,
+            metavar="FPS",
+            help="Timeline frame rate of the subtitle file: "
+                 + ", ".join(f"{rate:g}" for rate in SUBTITLE_FRAME_RATES)
+                 + ". 29.97 and 59.94 are drop-frame; for a non-drop timeline use 30 or 60. "
+                 "(default: read from the STL file; 23.976 for SRT)",
+        )
+        subtitle_group.add_argument(
             "--subtitle-filename-format",
             type=str,
             default="timecode",
@@ -350,6 +379,10 @@ Examples:
   Generate subtitle images from SRT file:
     python l3rds_from_excel.py --subtitle-file subtitles.srt output/
 
+  SRT file from a 25 fps timeline (SRT assumes 23.976 unless told):
+    python l3rds_from_excel.py --subtitle-file subtitles.srt output/ \\
+      --subtitle-fps 25
+
   Subtitle images with text-based filenames:
     python l3rds_from_excel.py --subtitle-file subtitles.stl output/ \\
       --subtitle-filename-format text
@@ -416,6 +449,7 @@ Examples:
             "generate_template": parsed.generate_template,
             "subtitle_file": parsed.subtitle_file,
             "subtitle_filename_format": parsed.subtitle_filename_format,
+            "subtitle_fps": parsed.subtitle_fps,
             "save_config": parsed.save_config,
         }
 

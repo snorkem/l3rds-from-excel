@@ -8,12 +8,78 @@ Author: Claude Code
 Date: 2025-10-19
 """
 
-import pysrt
+from __future__ import annotations
+
 import logging
+import re
 from pathlib import Path
+
+import pysrt
 from timecode import Timecode
 
 logger = logging.getLogger(__name__)
+
+# SubRip formatting: <i>, <b>, <u>, <s>, <font ...> and their closing tags
+SRT_HTML_TAG = re.compile(r"</?(?:i|b|u|s|font)(?:\s[^>]*)?>", re.IGNORECASE)
+# ASS-style override blocks some tools write into SRT files, e.g. {\an8}
+SRT_OVERRIDE_TAG = re.compile(r"\{\\[^}]*\}")
+
+
+def strip_srt_formatting(text: str) -> str:
+    """Remove formatting tags from SRT subtitle text.
+
+    The images are rendered in a single style, so italic/bold/colour tags
+    would otherwise show up literally in the picture.
+
+    Args:
+        text: Raw subtitle text
+
+    Returns:
+        Text without formatting tags, one line per subtitle row
+    """
+    text = SRT_OVERRIDE_TAG.sub("", SRT_HTML_TAG.sub("", text))
+
+    # Tidy the spaces (and any empty line) the tags leave behind
+    lines = (" ".join(line.split()) for line in text.split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
+def srt_time_to_timecode(srt_time: pysrt.SubRipTime, fps: float) -> Timecode:
+    """Convert an SRT time to the timeline timecode it was exported from.
+
+    The mapping is one-to-one: hours, minutes and seconds are kept as they
+    are and the milliseconds become the frame within that second, so
+    01:00:00,000 is 01:00:00:00 at any frame rate (including 23.976 and
+    29.97, where timecode does not run at wall-clock speed).
+
+    Args:
+        srt_time: Start or end time of an SRT cue
+        fps: Frame rate of the timeline
+
+    Returns:
+        Timecode object at the given frame rate
+    """
+    # Frames per timecode second: 24 for 23.976, 30 for 29.97
+    nominal_fps = round(float(fps))
+    frame = round(srt_time.milliseconds * nominal_fps / 1000)
+
+    second_start = Timecode(fps, "00:00:00:00")
+    if second_start.drop_frame:
+        # Drop-frame timecode has no frames ;00 and ;01 at the start of a
+        # minute (except every tenth minute) - use the first frame that exists
+        dropped = round(float(fps) * 0.066666)
+        if srt_time.seconds == 0 and srt_time.minutes % 10 != 0:
+            frame = max(frame, dropped)
+
+    separator = ";" if second_start.drop_frame else ":"
+    second_start = Timecode(
+        fps,
+        f"{srt_time.hours:02d}:{srt_time.minutes:02d}:{srt_time.seconds:02d}{separator}00",
+    )
+
+    # Adding frames (rather than writing them into the string) carries into
+    # the next second when the milliseconds round up to a whole second
+    return second_start + frame if frame else second_start
 
 
 class SRTSubtitle:
@@ -81,8 +147,9 @@ def parse_srt_file(srt_path, fps=30):
     """
     Parse an SRT (SubRip) subtitle file and extract subtitles.
 
-    SRT timecodes use milliseconds (HH:MM:SS,MS) which are converted to
-    frame-based timecodes based on the specified FPS.
+    SRT times use milliseconds (HH:MM:SS,MS). They are mapped one-to-one onto
+    timeline timecode (see srt_time_to_timecode): 01:00:00,000 becomes
+    01:00:00:00 at the specified FPS.
 
     Args:
         srt_path: Path to SRT file
@@ -111,24 +178,12 @@ def parse_srt_file(srt_path, fps=30):
         srt_subs = pysrt.open(srt_path, encoding='utf-8')
 
         for srt_sub in srt_subs:
-            # Convert SRT timecode (hours, minutes, seconds, milliseconds) to frames
-            # SRT format: SubRipTime(hours, minutes, seconds, milliseconds)
+            # SRT times mirror the timeline timecode they were exported from
+            time_in = srt_time_to_timecode(srt_sub.start, fps)
+            time_out = srt_time_to_timecode(srt_sub.end, fps)
 
-            # SubRipTime.ordinal is the time in whole milliseconds. Round to the
-            # nearest frame (truncating loses a frame to float error at fractional
-            # rates), then add 1 because the Timecode library's frames= argument
-            # is 1-based: frames=1 is 00:00:00:00.
-
-            # Time In
-            start_frames = round(srt_sub.start.ordinal * fps / 1000)
-            time_in = Timecode(fps, frames=start_frames + 1)
-
-            # Time Out
-            end_frames = round(srt_sub.end.ordinal * fps / 1000)
-            time_out = Timecode(fps, frames=end_frames + 1)
-
-            # Get text (remove any formatting tags if present)
-            text = srt_sub.text.strip()
+            # Get text without formatting tags (<i>, <font>, {\an8}...)
+            text = strip_srt_formatting(srt_sub.text)
 
             # Create subtitle object
             subtitle = SRTSubtitle(srt_sub.index, time_in, time_out, text)

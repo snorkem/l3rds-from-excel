@@ -129,7 +129,7 @@ class ColorParseError(L3rdsException):
         self.expected_format = expected_format
 
         error_parts = [message]
-        if color_spec:
+        if color_spec and str(color_spec) not in message:
             error_parts.append(f"for color '{color_spec}'")
         if expected_format:
             error_parts.append(f"(expected format: {expected_format})")

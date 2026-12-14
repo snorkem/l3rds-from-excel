@@ -124,7 +124,7 @@ class ShadowEffect:
         logger.debug("Creating shadow layer")
 
         # Parse shadow color
-        shadow_rgb = self.color_parser.parse(self.config.color)
+        shadow_rgb = self.color_parser.parse(self.config.color, strict=True)
         shadow_color = (*shadow_rgb[:3], self.config.opacity)
 
         # Convert blur value
@@ -201,7 +201,7 @@ class OutlineEffect:
         logger.debug(f"Drawing {self.config.width}px outline")
 
         # Parse outline color
-        outline_rgb = self.color_parser.parse(self.config.color)
+        outline_rgb = self.color_parser.parse(self.config.color, strict=True)
         outline_color = (*outline_rgb[:3], self.config.opacity)
 
         width = self.config.width

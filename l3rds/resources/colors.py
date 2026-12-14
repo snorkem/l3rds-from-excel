@@ -4,6 +4,8 @@ This module provides a unified interface for parsing color specifications
 in various formats (names, hex codes, RGB values) into RGB(A) tuples.
 """
 
+from __future__ import annotations
+
 import re
 from typing import Final
 
@@ -125,13 +127,7 @@ class ColorParser:
 
         color_str = str(color_spec).lower().strip()
 
-        # Try each parsing method in order
-        result = (
-            cls._parse_name(color_str)
-            or cls._parse_hex(color_str)
-            or cls._parse_rgb(color_str)
-            or cls._parse_rgba(color_str)
-        )
+        result = cls._try_parse(color_str)
 
         if result is None:
             error_msg = f"Color '{color_spec}' not recognized"
@@ -153,6 +149,23 @@ class ColorParser:
             return (*result, default_alpha)
 
         return result
+
+    @classmethod
+    def _try_parse(cls, color_str: str) -> ColorTuple | None:
+        """Try each colour format in turn.
+
+        Args:
+            color_str: Lowercase, stripped color specification
+
+        Returns:
+            RGB(A) tuple, or None if no format matches
+        """
+        return (
+            cls._parse_name(color_str)
+            or cls._parse_hex(color_str)
+            or cls._parse_rgb(color_str)
+            or cls._parse_rgba(color_str)
+        )
 
     @classmethod
     def _parse_name(cls, color_str: str) -> ColorTuple | None:
@@ -229,8 +242,9 @@ class ColorParser:
                 if not 0 <= alpha <= 255:
                     return None
 
-                # Recursively parse the color part
-                rgb = cls.parse(color_part, default_alpha=alpha, strict=False)
+                # Recursively parse the color part. An unrecognised colour makes
+                # the whole value unrecognised (it must not turn into black).
+                rgb = cls._try_parse(color_part.strip())
                 if rgb:
                     return (*rgb[:3], alpha)
             except ValueError:

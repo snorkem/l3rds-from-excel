@@ -4,16 +4,19 @@ This module provides validation functions for configuration objects,
 ensuring all values are within acceptable ranges and combinations are valid.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from l3rds.config.models import DefaultConfig
+from l3rds.resources.colors import ColorParser
 from l3rds.utils.constants import (
     MIN_IMAGE_WIDTH,
     MAX_IMAGE_WIDTH,
     MIN_IMAGE_HEIGHT,
     MAX_IMAGE_HEIGHT,
 )
-from l3rds.utils.exceptions import ConfigurationError
+from l3rds.utils.exceptions import ColorParseError, ConfigurationError
 from l3rds.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -47,6 +50,7 @@ class ConfigValidator:
             >>> ConfigValidator.validate(config)  # Raises exception
         """
         cls.validate_dimensions(config)
+        cls.validate_colors(config)
         cls.validate_text_config(config)
         cls.validate_bar_config(config)
         cls.validate_output_config(config)
@@ -93,6 +97,41 @@ class ConfigValidator:
             )
 
         logger.debug(f"Dimensions validated: {config.width}x{config.height}")
+
+    @classmethod
+    def validate_colors(cls, config: DefaultConfig) -> None:
+        """Validate that every configured colour can be parsed.
+
+        Args:
+            config: Configuration to validate
+
+        Raises:
+            ConfigurationError: If a colour is not recognised
+        """
+        colors = {
+            "bg_color": ("Background color", config.bg_color),
+            "text.text_color": ("Text color", config.text.text_color),
+            "text.secondary_text_color": ("Secondary text color", config.text.secondary_text_color),
+            "bar.color": ("Bar color", config.bar.color),
+            "text.shadow.color": ("Shadow color", config.text.shadow.color),
+            "text.outline.color": ("Outline color", config.text.outline.color),
+        }
+
+        for config_key, (label, value) in colors.items():
+            if value is None:
+                continue
+
+            try:
+                ColorParser.parse(value, strict=True)
+            except ColorParseError:
+                raise ConfigurationError(
+                    f"{label} is not a recognized color "
+                    "(use a name, #RRGGBB or R,G,B, optionally followed by ,alpha)",
+                    config_key=config_key,
+                    invalid_value=value,
+                ) from None
+
+        logger.debug("Colors validated")
 
     @classmethod
     def validate_text_config(cls, config: DefaultConfig) -> None:

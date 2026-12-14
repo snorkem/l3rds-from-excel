@@ -21,9 +21,10 @@ from PyQt5.QtCore import QThread, pyqtSignal, QObject, Qt
 from PyQt5.QtGui import QColor
 
 from l3rds.config.models import DefaultConfig, TextConfig, ShadowConfig, OutlineConfig, BarConfig, OutputConfig
+from l3rds.config.validator import ConfigValidator
 from l3rds.data.loader import ExcelLoader
 from l3rds.data.extractor import ExcelRowExtractor
-from l3rds.data.subtitle_loader import SubtitleLoader
+from l3rds.data.subtitle_loader import SubtitleLoader, DEFAULT_SRT_FRAME_RATE
 from l3rds.data.subtitle_extractor import SubtitleRowExtractor
 from l3rds.rendering.generator import LowerThirdGenerator
 from l3rds.io.image_saver import ImageSaver
@@ -31,7 +32,7 @@ from l3rds.io.preview import PreviewManager
 from l3rds.io.template_generator import TemplateGenerator
 from l3rds.resources.colors import ColorParser
 from l3rds.utils.logger import setup_logging, get_logger
-from l3rds.utils.exceptions import L3rdsException
+from l3rds.utils.exceptions import ConfigurationError, L3rdsException
 
 
 class QTextEditLogger(logging.Handler, QObject):
@@ -87,7 +88,8 @@ class GeneratorWorker(QThread):
         output_dir: str,
         test_mode: bool = False,
         subtitle_file: str = None,
-        subtitle_filename_format: str = "timecode"
+        subtitle_filename_format: str = "timecode",
+        subtitle_fps: float | None = None,
     ):
         super().__init__()
         self.config = config
@@ -96,6 +98,7 @@ class GeneratorWorker(QThread):
         self.test_mode = test_mode
         self.subtitle_file = subtitle_file
         self.subtitle_filename_format = subtitle_filename_format
+        self.subtitle_fps = subtitle_fps  # None = auto
 
     def run(self):
         """Run the generation process."""
@@ -144,7 +147,7 @@ class GeneratorWorker(QThread):
 
                 # Load subtitle file
                 subtitle_loader = SubtitleLoader()
-                subtitles, fps = subtitle_loader.load(self.subtitle_file)
+                subtitles, fps = subtitle_loader.load(self.subtitle_file, fps=self.subtitle_fps)
 
                 logger.info(f"Loaded {len(subtitles)} subtitles at {fps} fps")
 
@@ -418,6 +421,32 @@ class LowerThirdsGUI(QMainWindow):
         self.subtitle_format_layout.addStretch()
         self.subtitle_format_row_label = QLabel("Filename Format:")
         file_layout.addRow(self.subtitle_format_row_label, self.subtitle_format_layout)
+
+        # Subtitle frame rate (hidden by default)
+        self.subtitle_fps_layout = QHBoxLayout()
+        self.subtitle_fps = QComboBox()
+        for label, rate in (
+            ("Auto", None),
+            ("23.976", 23.976),
+            ("24", 24.0),
+            ("25", 25.0),
+            ("29.97 drop-frame", 29.97),
+            ("30 (or 29.97 non-drop)", 30.0),
+            ("50", 50.0),
+            ("59.94 drop-frame", 59.94),
+            ("60 (or 59.94 non-drop)", 60.0),
+        ):
+            self.subtitle_fps.addItem(label, rate)
+        self.subtitle_fps.setCurrentIndex(0)  # Default to auto
+        self.subtitle_fps.setToolTip(
+            "Frame rate of the timeline the subtitles came from.\n"
+            "Auto: STL files use the rate stored in the file;\n"
+            f"SRT files do not store one, so {DEFAULT_SRT_FRAME_RATE:g} is assumed."
+        )
+        self.subtitle_fps_layout.addWidget(self.subtitle_fps)
+        self.subtitle_fps_layout.addStretch()
+        self.subtitle_fps_row_label = QLabel("Frame Rate:")
+        file_layout.addRow(self.subtitle_fps_row_label, self.subtitle_fps_layout)
 
         # Output directory (always visible)
         output_layout = QHBoxLayout()
@@ -1074,6 +1103,12 @@ class LowerThirdsGUI(QMainWindow):
             if widget:
                 widget.setVisible(not is_excel)
 
+        self.subtitle_fps_row_label.setVisible(not is_excel)
+        for i in range(self.subtitle_fps_layout.count()):
+            widget = self.subtitle_fps_layout.itemAt(i).widget()
+            if widget:
+                widget.setVisible(not is_excel)
+
         # Show/hide template button (only for Excel)
         self.template_row_label.setVisible(is_excel)
         for i in range(self.template_layout.count()):
@@ -1313,6 +1348,7 @@ class LowerThirdsGUI(QMainWindow):
         # Get subtitle parameters if in subtitle mode
         subtitle_file = self.subtitle_file.text() if self.subtitle_radio.isChecked() else None
         subtitle_format = self.subtitle_filename_format.currentText() if self.subtitle_radio.isChecked() else "timecode"
+        subtitle_fps = self.subtitle_fps.currentData() if self.subtitle_radio.isChecked() else None
 
         self.worker = GeneratorWorker(
             config,
@@ -1320,7 +1356,8 @@ class LowerThirdsGUI(QMainWindow):
             self.output_dir.text(),
             test_mode=True,
             subtitle_file=subtitle_file,
-            subtitle_filename_format=subtitle_format
+            subtitle_filename_format=subtitle_format,
+            subtitle_fps=subtitle_fps,
         )
         self.worker.progress.connect(self.on_progress)
         self.worker.error.connect(self.on_error)
@@ -1366,6 +1403,7 @@ class LowerThirdsGUI(QMainWindow):
         # Get subtitle parameters if in subtitle mode
         subtitle_file = self.subtitle_file.text() if is_subtitle_mode else None
         subtitle_format = self.subtitle_filename_format.currentText() if is_subtitle_mode else "timecode"
+        subtitle_fps = self.subtitle_fps.currentData() if is_subtitle_mode else None
 
         self.worker = GeneratorWorker(
             config,
@@ -1373,7 +1411,8 @@ class LowerThirdsGUI(QMainWindow):
             self.output_dir.text(),
             test_mode=False,
             subtitle_file=subtitle_file,
-            subtitle_filename_format=subtitle_format
+            subtitle_filename_format=subtitle_format,
+            subtitle_fps=subtitle_fps,
         )
         self.worker.progress.connect(self.on_progress)
         self.worker.error.connect(self.on_error)
@@ -1399,6 +1438,13 @@ class LowerThirdsGUI(QMainWindow):
         # Output directory required for both modes
         if not self.output_dir.text():
             QMessageBox.warning(self, "Input Required", "Please select an output directory")
+            return False
+
+        # A colour that cannot be parsed would fail every image
+        try:
+            ConfigValidator.validate_colors(self.get_config())
+        except ConfigurationError as e:
+            QMessageBox.warning(self, "Invalid Color", str(e))
             return False
 
         return True

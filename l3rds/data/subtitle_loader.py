@@ -4,6 +4,8 @@ This module provides a unified interface for loading both STL and SRT subtitle f
 converting them to a format suitable for image generation.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Tuple, List, Union
 
@@ -13,6 +15,13 @@ from l3rds.utils.logger import get_logger
 from l3rds.utils.exceptions import L3rdsException
 
 logger = get_logger(__name__)
+
+# Timeline frame rates a subtitle file can be read at. 29.97 and 59.94 are
+# drop-frame; a non-drop timeline at those rates counts frames like 30 / 60.
+SUBTITLE_FRAME_RATES: tuple[float, ...] = (23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0)
+
+# SRT files do not record a frame rate, so one has to be assumed
+DEFAULT_SRT_FRAME_RATE = 23.976
 
 # Type alias for subtitle objects
 SubtitleEntry = Union[STLSubtitle, SRTSubtitle]
@@ -32,9 +41,10 @@ class SubtitleLoader:
 
         Args:
             file_path: Path to subtitle file (.stl or .srt)
-            fps: Frame rate for subtitle timecodes (optional)
-                 - For STL: Auto-detected if not provided
-                 - For SRT: Defaults to 30 if not provided
+            fps: Frame rate for subtitle timecodes (optional, one of
+                 SUBTITLE_FRAME_RATES)
+                 - For STL: Auto-detected from the file if not provided
+                 - For SRT: Defaults to 23.976 if not provided
 
         Returns:
             Tuple of (subtitle_list, effective_fps)
@@ -94,7 +104,7 @@ class SubtitleLoader:
             else:
                 raise ValueError(
                     "Could not auto-detect FPS from STL file. "
-                    "Please specify FPS using --subtitle-fps argument or GUI control."
+                    "Please specify FPS using --subtitle-fps argument or the GUI Frame Rate control."
                 )
         else:
             logger.info(f"Using user-specified FPS: {fps}")
@@ -110,7 +120,7 @@ class SubtitleLoader:
 
         Args:
             file_path: Path to SRT file
-            fps: Frame rate for timecode conversion (defaults to 30)
+            fps: Frame rate for timecode conversion (defaults to 23.976)
 
         Returns:
             Tuple of (subtitles_list, effective_fps)
@@ -119,8 +129,8 @@ class SubtitleLoader:
 
         # SRT uses milliseconds, needs FPS for frame-based timecode conversion
         if fps is None:
-            fps = 23.976  # Default FPS for SRT
-            logger.info(f"Using default FPS for SRT: {fps}")
+            fps = DEFAULT_SRT_FRAME_RATE
+            logger.info(f"Using default FPS for SRT: {fps} (set the subtitle frame rate to change it)")
         else:
             logger.info(f"Using user-specified FPS: {fps}")
 
